@@ -354,6 +354,10 @@ if (( $+commands[pacman] )); then
 
   (( $+commands[yay] ))  && alias y='yay'
   (( $+commands[yay] ))  && alias yin='yay -S'
+  # Codex handles upgrades inline, keeping progress in terminal scrollback.
+  if (( $+commands[yay] && $+commands[codex] )); then
+    alias yayupdate='codex --no-alt-screen --cd "$HOME" --sandbox danger-full-access "Run yay -Syu and resolve any dependency conflicts, package replacements, and AUR build failures needed to complete the update. Explain what you are doing as you go, show progress inline, and finish with a concise summary of what changed and any remaining actions."'
+  fi
   (( $+commands[paru] )) && alias y='paru'
   (( $+commands[paru] )) && alias yin='paru -S'
 
