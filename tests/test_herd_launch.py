@@ -212,6 +212,31 @@ class LaunchTests(HerdCase):
         self.assertLessEqual(row['started_at'], row['at'])
         self.assertEqual(self.rows(), [row])
 
+    def test_a_tier_reaches_codex_for_this_session_and_the_record(self):
+        r = self.herd(self.answers(), 'launch', 'review', '--tier', 'ultrafast')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        row = json.loads(r.stdout)
+        self.assertEqual(self.start_tail()[-6:], ['-c', 'service_tier="ultrafast"', '-s', 'workspace-write', '-a',
+                                                  'never'])
+        self.assertEqual(row['tier'], 'ultrafast')
+        self.assertEqual(self.rows(), [row])
+
+    def test_no_tier_leaves_the_codex_config_in_charge(self):
+        r = self.herd(self.answers(), 'launch', 'review')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse([arg for arg in self.start_tail() if arg.startswith('service_tier')])
+        self.assertIsNone(json.loads(r.stdout)['tier'])
+
+    def test_a_tier_that_codex_cannot_take_starts_nothing(self):
+        for extra in (['--kind', 'claude', '--builder', '--base', 'HEAD', '--tier', 'ultrafast'],
+                      ['--tier', 'ultra"fast']):
+            with self.subTest(extra=extra):
+                r = self.herd(self.answers(), 'launch', 'review', *extra)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn('--tier', r.stderr)
+                self.assertEqual(self.calls(['pane', 'split']), [])
+                self.assertEqual(self.rows(), [])
+
     def test_a_builder_gets_its_own_worktree_and_branch(self):
         r = self.herd(self.answers(), 'launch', 'build', '--builder', '--base', 'HEAD')
         self.assertEqual(r.returncode, 0, r.stderr)

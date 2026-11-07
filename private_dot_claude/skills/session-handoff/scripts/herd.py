@@ -2,7 +2,7 @@
 """Launch, dispatch, track and wait on herdr workers. The record is herdlib's (<project>/herd.jsonl).
 
   launch   ROLE [--kind codex|claude] [--builder --base REF [--type T] | --readonly] [--model M] [--effort E]
-           [--repo R] [--pane P]
+           [--tier T] [--repo R] [--pane P]
   dispatch NAME --brief B --deliverable D [--blocked P] [--reset new|clear]
   status   [--all] [--repo R] [--extra-root DIR ...] [ROOT ...]
   wait     [--marker M] [--fired-dir DIR] [--names N ...] [--interval S]

@@ -11,6 +11,7 @@ owned by this launch.
 import datetime
 import json
 import os
+import re
 import subprocess
 import time
 import uuid
@@ -38,6 +39,8 @@ def add_arguments(p):
     p.add_argument('--type', default='feat', help='builder: the branch type, <type>/<name>-<YYYYMMDD>')
     p.add_argument('--model')
     p.add_argument('--effort')
+    p.add_argument('--tier', help='codex only: the service tier for this session (fast, ultrafast); '
+                                  'default: the Codex config')
     p.add_argument('--repo', help='default: the git top level of the current directory, else the directory')
     p.add_argument('--pane', help='start in this existing shell pane instead of splitting a new one')
 
@@ -66,12 +69,14 @@ def placement(layout, self_pane):
     return bottom['pane_id'], 'down'
 
 
-def agent_args(kind, mode, model, effort, cwd, session_id):
+def agent_args(kind, mode, model, effort, cwd, session_id, tier=None):
     """The agent's own command-line arguments (after herdr's --)."""
     if kind == 'codex':
         # The inline table trusts cwd for this session only: no dialog, ~/.codex/config.toml untouched.
         args = ['-m', model, '-c', 'model_reasoning_effort="%s"' % effort,
                 '-c', 'projects={%s={trust_level="trusted"}}' % json.dumps(cwd)]
+        # A tier set here holds for this session only; the global config keeps its own.
+        args += ['-c', 'service_tier="%s"' % tier] if tier else []
         return args + (['--dangerously-bypass-approvals-and-sandbox'] if mode == 'builder'
                        else ['-s', 'workspace-write', '-a', 'never'])
     if kind == 'opencode':
@@ -222,6 +227,10 @@ def run(a, taken_names=(), attempts=3):
         raise herdlib.Refusal('--builder needs --base <ref>: the commit the worktree is cut from')
     if mode == 'builder' and herdlib.git_toplevel(repo) != repo:
         raise herdlib.Refusal('--builder needs a git repo top level, and %s is not one' % repo)
+    if a.tier and a.kind != 'codex':
+        raise herdlib.Refusal('--tier is a Codex service tier, and a %s worker has none' % a.kind)
+    if a.tier and not re.fullmatch(r'[a-z][a-z_]*', a.tier):
+        raise herdlib.Refusal('--tier %r is not a service tier name' % a.tier)
     model = a.model or DEFAULTS[a.kind][0]
     effort = a.effort or DEFAULTS[a.kind][1]
     if a.kind == 'opencode':
@@ -275,7 +284,7 @@ def run(a, taken_names=(), attempts=3):
             created_pane = pane
         started_at = herdlib.now_iso()   # a Codex session file is stamped with its start, before this row's `at`
         ok, out = relaylib.start_agent(name, a.kind, pane, agent_args(a.kind, mode, model, effort, cwd,
-                                                                   session_id), stop_on=STOP_ON)
+                                                                   session_id, a.tier), stop_on=STOP_ON)
         started = ok or relaylib.error_code(out) == 'agent_not_ready'
         if not ok and relaylib.error_code(out) == 'agent_name_taken' and attempts > 1:
             # Redraw the whole launch: its worktree, branch, pane cwd and trust override carry the name too.
@@ -305,7 +314,7 @@ def run(a, taken_names=(), attempts=3):
         session_id = (agent.get('agent_session') or {}).get('value') or session_id
         row = herdlib.append(pdir, {
             'type': 'launch', 'launch_id': lid, 'name': name, 'pane_id': pane, 'kind': a.kind, 'model': model,
-            'effort': effort, 'mode': mode, 'cwd': cwd, 'worktree': worktree, 'branch': branch,
+            'effort': effort, 'tier': a.tier, 'mode': mode, 'cwd': cwd, 'worktree': worktree, 'branch': branch,
             'session_id': session_id, 'lead_session': os.environ.get('CLAUDE_CODE_SESSION_ID'), 'adopted': False,
             'started_at': started_at})
     except (herdlib.Refusal, relaylib.HerdrError, herdlib.RecordError, OSError) as e:
