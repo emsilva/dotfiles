@@ -429,6 +429,126 @@ class QuietInventoryTests(unittest.TestCase):
         self.assertIn('`small.bin`', ignored)
 
 
+READY = SOURCE / 'private_dot_claude/skills/codespace-ready/scripts/ready.py'
+WORK_BLOCK = ('version: "3"\ntasks:\n  # devcontainer-setup:work-tasks begin sha256=0\n  work:\n'
+              '    cmds: [echo work]\n  # devcontainer-setup:work-tasks end\n')
+
+
+class ReadyTests(unittest.TestCase):
+    """Step 0: the project's code and setup are on GitHub's default branch, and task work exists."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        self.env.update({'HOME': str(self.root), 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull,
+                         'GIT_AUTHOR_NAME': 'Owner', 'GIT_AUTHOR_EMAIL': 'owner@example.com',
+                         'GIT_COMMITTER_NAME': 'Owner', 'GIT_COMMITTER_EMAIL': 'owner@example.com',
+                         'GIT_OPTIONAL_LOCKS': '0'})
+        remote = self.root / 'remote.git'
+        self.git('init', '-q', '--bare', '-b', 'main', str(remote), cwd=self.root)
+        self.repo = self.root / 'project'
+        self.git('init', '-q', '-b', 'main', str(self.repo), cwd=self.root)
+        # A github.com origin served by the local bare repository.
+        url = 'https://github.com/acme/project.git'
+        self.git('remote', 'add', 'origin', url, cwd=self.repo)
+        self.git('config', f'url.{remote}.insteadOf', url, cwd=self.repo)
+
+    def git(self, *args, cwd):
+        return subprocess.run(
+            ['git', '--no-optional-locks', '-c', 'user.name=Owner', '-c', 'user.email=owner@example.com', *args],
+            cwd=cwd, env=self.env, check=True, capture_output=True, text=True).stdout
+
+    def commit(self, files, message):
+        for name, text in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            self.git('add', name, cwd=self.repo)
+        self.git('commit', '-qm', message, cwd=self.repo)
+
+    def template(self):
+        self.commit({'README.md': 'template\n', '.pre-commit-config.yaml': 'repos: []\n'}, 'Template')
+
+    def project(self):
+        self.commit({f'src/module_{n}.py': f'VALUE = {n}\n' for n in range(10)}, 'Project code')
+
+    def setup_files(self):
+        config = '{"customizations": {"devcontainerSetup": {"sourceRef": "0"}}}\n'
+        self.commit({'.devcontainer/devcontainer.json': config, 'Taskfile.yml': WORK_BLOCK}, 'Configure devcontainer')
+
+    def push(self):
+        self.git('push', '-q', 'origin', 'main', cwd=self.repo)
+        self.git('fetch', '-q', 'origin', cwd=self.repo)
+        self.git('remote', 'set-head', 'origin', 'main', cwd=self.repo)
+
+    def ready(self, repo=None):
+        return subprocess.run([sys.executable, '-I', str(READY), '--repo', str(repo or self.repo)], cwd=self.root,
+                              env=self.env, capture_output=True, text=True, timeout=60)
+
+    def test_ready_project_passes(self):
+        self.template(); self.project(); self.setup_files(); self.push()
+        result = self.ready()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('FAIL', result.stdout)
+        self.assertIn('Next: run task work </dev/null', result.stdout)
+
+    def test_code_not_on_default_branch_fails(self):
+        # GitHub main holds the template and the setup; the project lives on an unrelated branch.
+        self.template(); self.setup_files(); self.push()
+        self.git('checkout', '-q', '--orphan', 'develop', cwd=self.repo)
+        self.git('rm', '-rq', '--cached', '.', cwd=self.repo)
+        for path in ('README.md', '.pre-commit-config.yaml', 'Taskfile.yml'):
+            (self.repo / path).unlink()
+        shutil.rmtree(self.repo / '.devcontainer')
+        self.project()
+        result = self.ready()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('FAIL  Code on main: main holds 0 of the 10 files tracked on develop', result.stdout)
+        self.assertIn('FAIL  task work', result.stdout)
+
+    def test_setup_missing_on_default_branch_fails(self):
+        self.template(); self.project(); self.push()
+        result = self.ready()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('FAIL  Setup on main: missing', result.stdout)
+        self.assertIn('FAIL  task work: the main checkout', result.stdout)
+        self.assertIn('is on main but has no work tasks', result.stdout)
+
+    def test_main_checkout_on_an_old_branch_fails_task_work(self):
+        self.template(); self.project()
+        self.git('branch', 'docs/old', cwd=self.repo)
+        self.setup_files(); self.push()
+        self.git('checkout', '-q', 'docs/old', cwd=self.repo)
+        result = self.ready()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('ok    Code on main', result.stdout)
+        self.assertIn('ok    Setup on main', result.stdout)
+        self.assertIn(f'git -C {self.repo} switch main', result.stdout)
+
+    def test_non_github_origin_fails(self):
+        self.template(); self.push()
+        self.git('remote', 'set-url', 'origin', str(self.root / 'remote.git'), cwd=self.repo)
+        result = self.ready()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('FAIL  GitHub origin', result.stdout)
+
+    def test_non_repo_cannot_check(self):
+        plain = self.root / 'plain'
+        plain.mkdir()
+        result = self.ready(plain)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('could not check', result.stdout)
+        self.assertNotIn('Traceback', result.stderr)
+
+    def test_script_writes_nothing(self):
+        self.template(); self.project(); self.setup_files(); self.push()
+        before = tree_listing(self.repo)
+        self.ready()
+        self.assertEqual(tree_listing(self.repo), before)
+
+
 class PackagingTests(unittest.TestCase):
     def test_skill_files_are_managed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -439,7 +559,8 @@ class PackagingTests(unittest.TestCase):
                 ['chezmoi', '--source', str(SOURCE), '--destination', str(home), '--config', str(config),
                  '--persistent-state', str(home / 'state.boltdb'), 'managed'], text=True).splitlines()
         for path in ('.claude/skills/codespace-ready/SKILL.md',
-                     '.claude/skills/codespace-ready/scripts/inventory.py'):
+                     '.claude/skills/codespace-ready/scripts/inventory.py',
+                     '.claude/skills/codespace-ready/scripts/ready.py'):
             self.assertIn(path, managed, managed)
         self.assertEqual([p for p in managed if '__pycache__' in p or p.endswith('.pyc')], [])
 

@@ -21,7 +21,15 @@ Do not copy or ask:
 
 ## Procedure
 
-Inventory first (read-only):
+0. **Ready to move?** Before any inventory or copy (read-only):
+
+   ```bash
+   python3 -I ~/.claude/skills/codespace-ready/scripts/ready.py
+   ```
+
+   It checks that the project's code is on the GitHub default branch, that the devcontainer setup is there, and that the main checkout (where `.scratch` lives) is on a branch with the `work` tasks. Exit 1: stop. Pack nothing. Report each `FAIL` line to the owner as the fix to make first: a Codespace built from a default branch without the code has nothing to restore into. Exit 2: report `could not check` as printed. Exit 0: run `task work </dev/null` in the main checkout it names and put its first lines (the paired Codespace, or none) in the report. The move ends with the owner running `task work` there and choosing Connect, never with a list of commands.
+
+Then the inventory (read-only):
 
 ```bash
 python3 -I ~/.claude/skills/codespace-ready/scripts/inventory.py
@@ -70,6 +78,7 @@ Update in place. Sections, in order:
 
 ## Common mistakes
 
+- Packing before step 0 passes. On 2026-11-13 two leads spent hours packing for Codespaces built from a GitHub `main` that held only the org template; their code was still in an open import PR.
 - Holding back a licensed or client file the work reads. The Codespace is the owner's workspace; the gates must pass there.
 - Accepting a failing proof. A red gate leads the report, missing item named.
 - Making a key a Codespaces secret, or committing `.scratch/README.md` and `.gitignore`. The setup carries both.
