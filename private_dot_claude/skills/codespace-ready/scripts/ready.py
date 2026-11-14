@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 MARKER = '# devcontainer-setup:work-tasks begin'
+SETUP_FILES = '.devcontainer/'
 TASKFILES = ('Taskfile.yml', 'Taskfile.yaml', 'taskfile.yml', 'taskfile.yaml',
              'Taskfile.dist.yml', 'Taskfile.dist.yaml', 'taskfile.dist.yml', 'taskfile.dist.yaml')
 
@@ -35,6 +36,15 @@ def remote_default(top):
     if ref and sha:
         return ref.removeprefix('origin/'), sha, 'the last fetch (GitHub did not answer)'
     return None
+
+
+def project_files(top, commit):
+    """Paths tracked at commit, without the setup's own files: the same on both sides once a setup has landed."""
+    # Raw bytes split on NUL: a quoted, stripped or decoded listing would change real file names.
+    result = subprocess.run(['git', '-C', str(top), 'ls-tree', '-r', '--name-only', '-z', commit],
+                            capture_output=True)
+    listed = result.stdout if result.returncode == 0 else b''
+    return {path for path in listed.split(b'\0') if path and not path.startswith(SETUP_FILES.encode())}
 
 
 def setup_on(top, commit):
@@ -78,18 +88,20 @@ def main():
     failed = False
 
     branch = git(top, 'branch', '--show-current') or 'detached HEAD'
-    here = set((git(top, 'ls-tree', '-r', '--name-only', 'HEAD') or '').splitlines())
-    there = set((git(top, 'ls-tree', '-r', '--name-only', tip) or '').splitlines())
-    held = len(here & there)
-    if here and held * 2 < len(here):
-        failed = True
-        print(f'FAIL  Code on {default}: {default} holds {held} of the {len(here)} files tracked on {branch}. '
-              f'The Codespace would hold almost none of this project. Merge the project into {default} first '
-              f'(a pull request from the branch that holds it), then set up.')
+    if git(top, 'merge-base', '--is-ancestor', 'HEAD', tip) is not None:
+        print(f'ok    Code on {default}: {default} already holds every commit of {branch}.')
     else:
-        ahead = git(top, 'rev-list', '--count', f'{tip}..HEAD') or '?'
-        print(f'ok    Code on {default}: it holds {held} of the {len(here)} files tracked on {branch}; '
-              f'{ahead} commits on {branch} are not on {default} (push or bundle them, step 4).')
+        here, there = project_files(top, 'HEAD'), project_files(top, tip)
+        held = len(here & there)
+        if here and held * 2 < len(here):
+            failed = True
+            print(f'FAIL  Code on {default}: {default} holds {held} of the {len(here)} files tracked on {branch}. '
+                  f'The Codespace would hold almost none of this project. Merge the project into {default} first '
+                  f'(a pull request from the branch that holds it), then set up.')
+        else:
+            ahead = git(top, 'rev-list', '--count', f'{tip}..HEAD') or '?'
+            print(f'ok    Code on {default}: it holds {held} of the {len(here)} files tracked on {branch}; '
+                  f'{ahead} commits on {branch} are not on {default} (push or bundle them, step 4).')
 
     if setup_on(top, tip):
         print(f'ok    Setup on {default}: the managed devcontainer and its work tasks are there.')

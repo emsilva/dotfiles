@@ -1,5 +1,7 @@
 """The codespace-ready inventory is read-only and reports what Git does not hold."""
+import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -432,6 +434,9 @@ class QuietInventoryTests(unittest.TestCase):
 READY = SOURCE / 'private_dot_claude/skills/codespace-ready/scripts/ready.py'
 WORK_BLOCK = ('version: "3"\ntasks:\n  # devcontainer-setup:work-tasks begin sha256=0\n  work:\n'
               '    cmds: [echo work]\n  # devcontainer-setup:work-tasks end\n')
+# Byte-identical to emsilva/devcontainer's copy, which the setup wizard's default_holds tests run.
+CASES = SOURCE / 'tests/fixtures/default-holds-cases.json'
+CASES_SHA256 = '723a5b9988f497d883225fd1ff8cab3e13521e1fc232a1347c16b1c0c5404293'
 
 
 class ReadyTests(unittest.TestCase):
@@ -547,6 +552,92 @@ class ReadyTests(unittest.TestCase):
         before = tree_listing(self.repo)
         self.ready()
         self.assertEqual(tree_listing(self.repo), before)
+
+    def test_cases_file_is_the_shared_copy(self):
+        self.assertEqual(hashlib.sha256(CASES.read_bytes()).hexdigest(), CASES_SHA256,
+                         'tests/fixtures/default-holds-cases.json changed: emsilva/devcontainer '
+                         'tests/fixtures/default-holds-cases.json holds the same bytes (the setup wizard\'s '
+                         'default_holds tests), so change that copy too and pin the new sha256 in both repos.')
+
+    def test_shared_cases(self):
+        for case in json.loads(CASES.read_text())['cases']:
+            with self.subTest(case['name']):
+                repo = self.build_case(case)
+                result = self.ready(repo)
+                lines = [line for line in result.stdout.splitlines() if 'Code on main:' in line]
+                self.assertEqual(len(lines), 1, result.stdout + result.stderr)
+                line = lines[0]
+                self.assertEqual(line.startswith('FAIL'), case['expect'] == 'refuse', line)
+                if case['held'] is None:
+                    self.assertIn('main already holds every commit of', line)
+                else:
+                    self.assertIn(f"holds {case['held']} of the {case['tracked']} files", line)
+
+    def test_a_file_name_that_is_not_utf8_is_counted(self):
+        # GitHub's main holds 10 files, one named with a byte that is not UTF-8; this branch adds one more.
+        blob = subprocess.run(['git', 'hash-object', '-w', '--stdin'], cwd=self.repo, env=self.env, input=b'x\n',
+                              check=True, capture_output=True).stdout.strip()
+        entries = [f'src/module_{n}.py'.encode() for n in range(9)] + [b'src/name_\xff.txt']
+        subprocess.run(['git', 'update-index', '--add', '-z', '--index-info'], cwd=self.repo, env=self.env, check=True,
+                       input=b''.join(b'100644 ' + blob + b'\t' + path + b'\0' for path in entries))
+        self.git('commit', '-qm', 'Project code', cwd=self.repo)
+        self.push()
+        self.git('switch', '-q', '-c', 'feature/more', cwd=self.repo)
+        self.commit({'docs/note.md': 'note\n'}, 'Note')
+        result = self.ready()
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertIn('ok    Code on main: it holds 10 of the 11 files tracked on feature/more', result.stdout)
+
+    def build_case(self, case):
+        """A case of the shared table as its own GitHub-URL checkout, served by its own bare repository."""
+        self.cases_built = getattr(self, 'cases_built', 0) + 1
+        name = f'case-{self.cases_built}'
+        bare, repo = self.root / f'{name}.git', self.root / name
+        self.git('init', '-q', '--bare', '-b', 'main', str(bare), cwd=self.root)
+        self.git('init', '-q', '-b', 'main', str(repo), cwd=self.root)
+        url = f'https://github.com/acme/{name}.git'
+        self.git('remote', 'add', 'origin', url, cwd=repo)
+        self.git('config', f'url.{bare}.insteadOf', url, cwd=repo)
+        blob = subprocess.run(['git', 'hash-object', '-w', '--stdin'], cwd=repo, env=self.env, input='x\n',
+                              check=True, capture_output=True, text=True).stdout.strip()
+        commits, parent = [], None
+        for number, paths in enumerate(case['main_commits']):
+            # Each commit's tree is exactly its paths: a later commit drops the earlier one's files.
+            index = dict(self.env, GIT_INDEX_FILE=str(self.root / f'{name}-index-{number}'))
+            subprocess.run(['git', 'update-index', '--add', '--index-info'], cwd=repo, env=index, check=True,
+                           input=''.join(f'100644 {blob}\t{path}\n' for path in expand(paths)), text=True)
+            tree = subprocess.run(['git', 'write-tree'], cwd=repo, env=index, check=True, capture_output=True,
+                                  text=True).stdout.strip()
+            parent = self.git('commit-tree', tree, *(['-p', parent] if parent else []), '-m', f'Main {number}',
+                              cwd=repo).strip()
+            commits.append(parent)
+        self.git('push', '-q', 'origin', f'{parent}:refs/heads/main', cwd=repo)
+        self.git('fetch', '-q', 'origin', cwd=repo)
+        self.git('remote', 'set-head', 'origin', 'main', cwd=repo)
+        local = case['local']
+        if local['start'] == 'orphan':
+            self.git('switch', '-q', '--orphan', local['branch'], cwd=repo)
+        else:
+            start = commits[0] if local['start'] == 'first' else 'refs/remotes/origin/main'
+            self.git('checkout', '-q', '-B', 'main', start, cwd=repo)
+            if local['branch'] != 'main':
+                self.git('switch', '-q', '-c', local['branch'], cwd=repo)
+        if local['add']:
+            for path in expand(local['add']):
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text(path + '\n')
+            self.git('add', '--all', cwd=repo)
+            self.git('commit', '-qm', 'Local work', cwd=repo)
+        return repo
+
+
+def expand(paths):
+    """The case table's notation: 'src/module_*3' stands for src/module_0, src/module_1, src/module_2."""
+    found = []
+    for path in paths:
+        stem, star, count = path.partition('*')
+        found.extend([f'{stem}{index}' for index in range(int(count))] if star else [path])
+    return found
 
 
 class PackagingTests(unittest.TestCase):
