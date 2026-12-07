@@ -1,0 +1,6 @@
+# Installed copies that an earlier apply wrote and the repo no longer carries.
+# Retired 2026-12-07: the session handoff workflow (skill and its three commands).
+.claude/skills/session-handoff
+.claude/commands/handoff.md
+.claude/commands/pickup.md
+.claude/commands/relay.md

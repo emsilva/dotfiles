@@ -117,7 +117,8 @@ tmp
 .task
 .config/chezmoi
 
-# Authored session handoff workflow.
+# Retired 2026-12-07: the session handoff workflow. These paths stay un-ignored so that
+# .chezmoiremove can delete the copies an earlier apply installed.
 !.claude/commands
 !.claude/commands/**
 !.claude/skills/session-handoff
