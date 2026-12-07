@@ -9,30 +9,6 @@
   },
   "includeCoAuthoredBy": false,
   "model": "opus[1m]",
-  "hooks": {
-    "PreCompact": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$HOME/.claude/skills/session-handoff/hooks/precompact-snapshot.sh",
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -I ~/.claude/skills/session-handoff/scripts/relay-gate.py stop || true",
-            "timeout": 10
-          }
-        ]
-      }
-    ]
-  },
   "statusLine": {
     "type": "command",
     "command": "bash ~/.claude/statusline-command.sh",

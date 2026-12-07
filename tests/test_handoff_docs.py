@@ -20,11 +20,6 @@ class HandoffDocsTests(unittest.TestCase):
         row = next(line for line in exits.splitlines() if line.startswith('| `relay-check.py checklist`'))
         self.assertIn('herd record', row.split('|')[4])
 
-    def test_the_pane_reuse_launch_example_supplies_the_role(self):
-        text = (SOURCE / 'private_dot_claude/CLAUDE.md').read_text()
-        row = next(line for line in text.splitlines() if line.startswith('- **Reuse panes, recycle context.**'))
-        self.assertIn('`herd.py launch <role> --pane <id>`', row)
-
     def test_memory_check_names_the_handoff_pointer_fix(self):
         text = (SKILL / 'SKILL.md').read_text()
         self.assertNotIn('only two safe fixes', text)
@@ -49,25 +44,11 @@ class HandoffDocsTests(unittest.TestCase):
         self.assertIn('`session-handoff`', text)
         self.assertIn('RELAY mode', text)
 
-    def test_claude_md_waits_on_a_fresh_report_and_routes_relay(self):
-        text = (SOURCE / 'private_dot_claude/CLAUDE.md').read_text()
-        self.assertNotIn('"report file exists AND', text)
-        self.assertIn('written by this dispatch', text)
-        self.assertIn('`/relay`', text)
-
-    def test_claude_md_launches_dispatches_waits_and_closes_through_herd_py(self):
-        text = ' '.join((SOURCE / 'private_dot_claude/CLAUDE.md').read_text().split())
-        for needle in ('herd.py launch <role> [--builder --base <ref> | --readonly]',
-                       '`herd.py dispatch <name> --brief <brief> --deliverable <report>`', '`herd.py wait`',
-                       '`herd.py close <name>`', 'The worker table is `herd.py status`',
-                       'Never launch a worker with raw `herdr agent start`',
-                       'always `--builder`: Claude has no sandbox, so read-only work goes to Codex',
-                       '**Review: the builder first, then the lead.**',
-                       'The lead then reviews the actual diff, not just the results',
-                       'or when the lead wrote the code itself'):
-            self.assertIn(needle, text)
-        self.assertNotIn('Implementer and reviewer are different workers', text)
-        self.assertNotIn('herdr agent start <role>-xhigh --kind codex', text)
+    def test_the_global_claude_md_carries_no_herd_or_relay_rules(self):
+        # The owner removed them on 2026-12-07: the skills and commands still work when asked for by name.
+        text = (SOURCE / 'private_dot_claude/CLAUDE.md').read_text().lower()
+        for needle in ('herd', 'relay', 'handoff'):
+            self.assertNotIn(needle, text)
 
     def test_relay_md_states_the_waiter_rules_compare_enforces(self):
         # compare accepts only markers with this relay's prefix, live or with a fired/ file;
@@ -155,21 +136,13 @@ class HandoffDocsTests(unittest.TestCase):
 
     def test_waiters_stay_attached_to_the_session_they_wake(self):
         # A nohup/& waiter fires without waking anyone, and compare FAILs it unless it descends from the receipt's
-        # successor pid: relay.md, the successor outline, CLAUDE.md and the spec must all say to keep waiters
-        # run_in_background (CLAUDE.md's "detach long work" rule pulled a real successor the other way).
+        # successor pid: relay.md, the successor outline and the spec must all say to keep waiters
+        # run_in_background.
         relay = ' '.join((SKILL / 'references/relay.md').read_text().split())
         self.assertIn("Arm every waiter with the Bash tool's `run_in_background`, never `nohup` or `&`", relay)
         skill = ' '.join((SKILL / 'SKILL.md').read_text().split())
         self.assertIn('arm your own waiters with `run_in_background`', skill)
-        claude = ' '.join((SOURCE / 'private_dot_claude/CLAUDE.md').read_text().split())
-        self.assertIn('Waiters are not long work: keep them `run_in_background`', claude)
-        self.assertNotIn('Short waiters may stay `run_in_background`', claude)
-        # Long work is detached, but its .exit file is still waited on by a run_in_background waiter.
-        self.assertIn('wait on the `.exit` file with a `run_in_background` waiter, not on the job\'s own task notice',
-                      claude)
-        self.assertNotIn('not on a task notification', claude)
-        for name, text in (('CLAUDE.md', claude), ('SKILL.md', skill)):
-            self.assertNotIn('background until-loop', text.replace('`run_in_background` until-loop', ''), name)
+        self.assertNotIn('background until-loop', skill.replace('`run_in_background` until-loop', ''))
         spec = ' '.join((SOURCE / 'docs/superpowers/specs/2026-10-12-session-relay-design.md').read_text().split())
         self.assertIn("descends from the receipt's `successor.pid`", spec)
         self.assertNotIn('pgrep -f', spec)
@@ -189,9 +162,6 @@ class HandoffDocsTests(unittest.TestCase):
             self.assertIn(needle, flat)
         skill = ' '.join((SKILL / 'SKILL.md').read_text().split())
         self.assertIn('`references/relay.md` § Automatic relays', skill)
-        claude = ' '.join((SOURCE / 'private_dot_claude/CLAUDE.md').read_text().split())
-        self.assertIn('**Name the coordinator.**', claude)
-        self.assertIn('relay-check.py name --repo <repo>', claude)
 
     def test_the_registration_exits_0_when_the_script_cannot_start(self):
         # A hook's exit 2 blocks: registered before the script is deployed, or after it moved, a Stop hook that

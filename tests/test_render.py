@@ -45,12 +45,20 @@ class RenderTests(unittest.TestCase):
         target = self.home / '.claude/settings.json'
         target.parent.mkdir()
         app_hook = [{'hooks': [{'type': 'command', 'command': 'app-hook.sh'}]}]
+        # The two events the repo owned until 2026-12-07, as an earlier apply left them in the live file.
+        retired = {
+            'PreCompact': [{'hooks': [{
+                'type': 'command', 'timeout': 5,
+                'command': '$HOME/.claude/skills/session-handoff/hooks/precompact-snapshot.sh'}]}],
+            'Stop': [{'hooks': [{
+                'type': 'command', 'timeout': 10,
+                'command': 'python3 -I ~/.claude/skills/session-handoff/scripts/relay-gate.py stop || true'}]}]}
         target.write_text(json.dumps({
             'model': 'sonnet', 'includeCoAuthoredBy': True,
             'attribution': {'commit': 'Co-Authored-By: Fixture <fixture@example.invalid>', 'pr': 'Generated'},
             'permissions': {'allow': ['Bash(ls:*)']}, 'outputStyle': 'Explanatory',
             'enabledPlugins': {'fixture@local': True, 'superpowers@claude-plugins-official': False},
-            'hooks': {'SessionStart': app_hook}}))
+            'hooks': {'SessionStart': app_hook, **retired}}))
         data = json.loads(self.render('.claude/settings.json'))
         self.assertEqual(data['model'], 'sonnet')
         self.assertIs(data['includeCoAuthoredBy'], False)
@@ -59,12 +67,8 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(data['outputStyle'], 'Explanatory')
         self.assertTrue(data['enabledPlugins']['fixture@local'])
         self.assertTrue(data['enabledPlugins']['superpowers@claude-plugins-official'])
-        self.assertEqual(data['hooks']['SessionStart'], app_hook)
-        self.assertIn('PreCompact', data['hooks'])
-        self.assertNotIn('PostToolUse', data['hooks'])
-        self.assertEqual(data['hooks']['Stop'], [{'hooks': [{
-            'type': 'command', 'timeout': 10,
-            'command': 'python3 -I ~/.claude/skills/session-handoff/scripts/relay-gate.py stop || true'}]}])
+        # The repo owns no hook: the app's own event survives, and the two retired events leave the live file.
+        self.assertEqual(data['hooks'], {'SessionStart': app_hook})
 
     def test_claude_settings_in_app_key_order_are_left_untouched(self):
         target = self.home / '.claude/settings.json'
