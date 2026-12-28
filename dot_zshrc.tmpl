@@ -353,6 +353,80 @@ if (( $+commands[pacman] )); then
 
   (( $+commands[yay] ))  && alias y='yay'
   (( $+commands[yay] ))  && alias yin='yay -S'
+  # Run upgrades with streamed AI CLI output and no interactive interface.
+  # Defaults to Claude; pass --agy or --codex (or --claude) to pick a backend.
+  if (( $+commands[yay] )); then
+    unalias yayupdate 2>/dev/null
+    function yayupdate {
+      setopt localoptions pipefail
+      local backend="claude"
+      local prompt="Run yay -Syu and resolve any dependency conflicts, package replacements, and AUR build failures needed to complete the update. Explain what you are doing as you go, show progress inline, and finish with a concise summary of what changed and any remaining actions."
+
+      while (( $# > 0 )); do
+        case "$1" in
+          --claude) backend="claude"; shift ;;
+          --agy)    backend="agy"; shift ;;
+          --codex)  backend="codex"; shift ;;
+          -h|--help)
+            print "Usage: yayupdate [--claude|--agy|--codex] [-- <extra-args...>]"
+            return 0
+            ;;
+          --)
+            shift
+            break
+            ;;
+          *)
+            print -u2 "yayupdate: unknown option '$1' (expected --claude, --agy, or --codex)"
+            return 2
+            ;;
+        esac
+      done
+
+      if (( ! $+commands[$backend] )); then
+        print -u2 "yayupdate: '$backend' not found in PATH"
+        return 127
+      fi
+
+      case "$backend" in
+        claude)
+          if (( $+commands[jq] )); then
+            (builtin cd -q "$HOME" && claude --dangerously-skip-permissions --verbose --output-format stream-json "$@" -p "$prompt") | \
+              jq --unbuffered -Rr '
+                . as $line | (try ($line | fromjson) catch $line) |
+                if type == "string" then
+                  .
+                elif .type == "assistant" then
+                  (.message.content // [])[] |
+                  if .type == "text" and (.text // "") != "" then
+                    .text
+                  elif .type == "tool_use" then
+                    if .name == "Bash" and (.input.command? // "") != "" then
+                      "→ Bash: \(.input.command)"
+                    else
+                      "→ \(.name)"
+                    end
+                  else
+                    empty
+                  end
+                elif .type == "result" and .is_error == true then
+                  .result // empty
+                else
+                  empty
+                end
+              '
+          else
+            (builtin cd -q "$HOME" && claude --dangerously-skip-permissions "$@" -p "$prompt")
+          fi
+          ;;
+        agy)
+          (builtin cd -q "$HOME" && agy --dangerously-skip-permissions "$@" -p "$prompt")
+          ;;
+        codex)
+          codex exec --skip-git-repo-check --cd "$HOME" --sandbox danger-full-access "$@" "$prompt"
+          ;;
+      esac
+    }
+  fi
   (( $+commands[paru] )) && alias y='paru'
   (( $+commands[paru] )) && alias yin='paru -S'
 
