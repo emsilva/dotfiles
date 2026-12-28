@@ -1,0 +1,73 @@
+{{- /* Returns ~/.claude to Claude Code's defaults on a machine where an earlier apply installed the
+       curated setup and machine.json does not ask for it ("manageClaude": true).
+       Renders empty, so chezmoi neither runs nor reports it, unless that setup is still there.
+       The marker is a file only this repository ever wrote: Claude Code itself creates files such
+       as CLAUDE.md and statusline-command.sh, and those must not trigger a reset later. */ -}}
+{{- $machine := includeTemplate "machine.json.tmpl" . | mustFromJson -}}
+{{- $marker := joinPath .chezmoi.destDir ".claude/skills/epic-workflow-DESIGN.md" -}}
+{{- if and (not (get $machine "manageClaude" | default false)) (stat $marker) -}}
+{{- $owned := include ".chezmoitemplates/claude-settings.json" | mustFromJson -}}
+{{- $owned = mustMergeOverwrite $owned (get $machine "claudeSettings" | default dict) -}}
+{{- $paths := list -}}
+{{- range $key, $value := $owned -}}
+{{-   if kindIs "map" $value -}}
+{{-     range $name, $_ := $value -}}{{- $paths = append $paths (list $key $name) -}}{{- end -}}
+{{-   else -}}{{- $paths = append $paths (list $key) -}}{{- end -}}
+{{- end -}}
+#!/usr/bin/env python3
+"""Move the Claude Code setup these dotfiles installed into a private backup."""
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import shutil
+
+HOME = Path({{ .chezmoi.destDir | toJson }})
+CLAUDE = HOME / '.claude'
+# Every file this repository has ever installed there. The marker goes last, so an interrupted run resumes.
+INSTALLED = [
+    'CLAUDE.md', 'statusline-command.sh', 'claude-powerline.json',
+    'commands/handoff.md', 'commands/pickup.md', 'commands/relay.md',
+    'skills/choosing-a-model', 'skills/codespace-ready', 'skills/doorbell', 'skills/session-handoff',
+    'skills/ship', 'skills/todo', 'skills/ux-writing', 'skills/epic-workflow-DESIGN.md',
+]
+# Settings the repository or machine.json set. Everything else in the file belongs to the app.
+OWNED = json.loads({{ $paths | toJson | toJson }})
+
+os.umask(0o077)
+settings = CLAUDE / 'settings.json'
+live = json.loads(settings.read_text() or '{}') if settings.exists() else {}  # invalid JSON stops here, before any change
+
+stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+backup = HOME / '.local/state/dotfiles/claude-reset' / stamp
+backup.mkdir(parents=True)
+
+if settings.exists():
+    shutil.copy2(settings, backup / 'settings.json')
+    hooks = live.get('hooks', {})
+    for event in ('PreCompact', 'Stop'):  # owned until 2026-12-07; they call the session-handoff skill
+        if 'session-handoff' in json.dumps(hooks.get(event)):
+            del hooks[event]
+    for key, *name in OWNED:
+        if name and isinstance(live.get(key), dict):
+            live[key].pop(name[0], None)
+        else:
+            live.pop(key, None)
+    live = {key: value for key, value in live.items() if value != {}}
+    target = settings.resolve()
+    fresh = target.with_name(target.name + '.reset')
+    fresh.write_text(json.dumps(live, indent=2, ensure_ascii=False) + '\n')
+    os.replace(fresh, target)
+
+for name in INSTALLED:
+    path = CLAUDE / name
+    if path.exists() or path.is_symlink():
+        (backup / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(path, backup / name)
+for name in ('commands', 'skills'):
+    folder = CLAUDE / name
+    if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+        folder.rmdir()
+
+print(f'Claude Code is back to its defaults. The previous setup is in {backup}')
+{{ end -}}

@@ -14,7 +14,8 @@ and dev containers.
 - **kitty** — terminal
 - **eza** — theme
 - **git** — identity supplied per machine via chezmoi data (see below), never hardcoded
-- **Claude Code / Codex** — curated `~/.claude` and `~/.codex` config: doctrine files, authored skills, statusline
+- **Codex** — curated `~/.codex` config: doctrine file and ship agents
+- **Claude Code** — left at its defaults; a curated `~/.claude` (doctrine file, authored skills, statusline) is available per machine, see [Claude Code](#claude-code)
 - **paru / yay** — AUR helper config (Arch)
 
 ## Apply
@@ -91,7 +92,22 @@ Absent profile keys use shared defaults. Remove a key from the shared defaults
 if it should exist only on selected machines. Legacy chezmoi `gitName/gitEmail`
 data remain supported when the profile does not supply identity.
 
+### Claude Code
+
+`~/.claude` stays at Claude Code's defaults: chezmoi manages nothing in it, and
+`claudeSettings` has no effect. To install the curated setup on one machine, set
+`"manageClaude": true` at the top level of its `machine.json` and apply.
+
+On a machine where an earlier apply installed that setup, the next apply without
+the key undoes it once (`.chezmoiscripts/run_after_reset-claude.py.tmpl`). It moves
+the files this repository installed to `~/.local/state/dotfiles/claude-reset/<timestamp>/`
+and removes from `settings.json` the keys that the repository or `claudeSettings`
+set, after saving a copy there. Transcripts, memories, plugin files, and skills,
+hooks and settings added by hand stay.
+
 ### Claude Code settings ownership
+
+This section applies only to machines with `"manageClaude": true`.
 
 Claude Code rewrites `~/.claude/settings.json` itself (`/model`, `/plugin`,
 permission answers), so the file is co-owned. `private_dot_claude/modify_private_settings.json`

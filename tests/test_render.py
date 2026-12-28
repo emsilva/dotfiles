@@ -29,7 +29,8 @@ class RenderTests(unittest.TestCase):
         return subprocess.check_output(self.command + ['cat', str(self.home / path)], text=True)
 
     def test_claude_local_preferences_and_live_model_survive(self):
-        self.profile({'claudeSettings': {'effortLevel': 'medium', 'permissions': {'defaultMode': 'default'},
+        self.profile({'manageClaude': True,
+                      'claudeSettings': {'effortLevel': 'medium', 'permissions': {'defaultMode': 'default'},
                       'enabledPlugins': {'fixture@local': False}, 'model': 'stale-profile-model'}})
         target = self.home / '.claude/settings.json'
         target.parent.mkdir()
@@ -41,7 +42,7 @@ class RenderTests(unittest.TestCase):
         self.assertFalse(data['enabledPlugins']['fixture@local'])
 
     def test_claude_settings_are_co_owned_with_the_app(self):
-        self.profile({'claudeSettings': {'permissions': {'defaultMode': 'default'}}})
+        self.profile({'manageClaude': True, 'claudeSettings': {'permissions': {'defaultMode': 'default'}}})
         target = self.home / '.claude/settings.json'
         target.parent.mkdir()
         app_hook = [{'hooks': [{'type': 'command', 'command': 'app-hook.sh'}]}]
@@ -71,6 +72,7 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(data['hooks'], {'SessionStart': app_hook})
 
     def test_claude_settings_in_app_key_order_are_left_untouched(self):
+        self.profile({'manageClaude': True})
         target = self.home / '.claude/settings.json'
         target.parent.mkdir()
         seeded = json.loads(self.render('.claude/settings.json'))
@@ -81,6 +83,90 @@ class RenderTests(unittest.TestCase):
         target.write_text(json.dumps(app, indent=4))
         self.assertEqual(self.render('.claude/settings.json'), target.read_text())
         self.assertEqual(subprocess.check_output(self.command + ['status', str(target)], text=True), '')
+
+    def managed(self):
+        return subprocess.check_output(self.command + ['managed'], text=True).splitlines()
+
+    def apply(self):
+        return subprocess.run(self.command + ['apply', '--force'], check=True, capture_output=True, text=True,
+                              env={**os.environ, 'DOTFILES_SKIP_TOOLBELT': '1'}).stdout
+
+    def status(self):
+        return subprocess.check_output(self.command + ['status'], text=True)
+
+    def test_claude_is_managed_only_on_machines_that_ask_for_it(self):
+        paths = ['.claude/CLAUDE.md', '.claude/settings.json', '.claude/skills/todo/SKILL.md']
+        self.profile({'manageClaude': True})
+        self.assertLessEqual(set(paths), set(self.managed()))
+        for profile in ({}, {'manageClaude': False}, {'claudeSettings': {'effortLevel': 'medium'}}):
+            with self.subTest(profile=profile):
+                self.profile(profile)
+                self.assertEqual([p for p in self.managed() if p.split('/')[0] == '.claude'], [])
+                self.assertLessEqual({'.codex/AGENTS.md', '.zshrc'}, set(self.managed()))
+        # Nothing of ours is installed, so the app's own files, same names included, are never touched.
+        claude = self.home / '.claude'
+        claude.mkdir()
+        own = {'settings.json': '{"model": "sonnet", "skipWorkflowUsageWarning": true}',
+               'CLAUDE.md': 'mine', 'statusline-command.sh': 'mine'}
+        for name, text in own.items():
+            (claude / name).write_text(text)
+        self.apply()
+        self.assertEqual({p.name: p.read_text() for p in claude.iterdir()}, own)
+        self.assertEqual(self.status(), '')
+
+    def test_apply_returns_an_earlier_claude_setup_to_defaults_once(self):
+        local = {'permissions': {'defaultMode': 'bypassPermissions'},
+                 'hooks': {'SessionStart': [{'hooks': [{'type': 'command', 'command': 'machine.sh'}]}]}}
+        self.profile({'manageClaude': True, 'claudeSettings': local})
+        self.apply()
+        claude = self.home / '.claude'
+        installed = {str(p.relative_to(claude)): p.read_bytes() for p in claude.rglob('*') if p.is_file()}
+        self.assertIn('skills/epic-workflow-DESIGN.md', installed)
+        # What the machine gathered since: the app's own settings, a hand-made skill, a retired skill.
+        settings = claude / 'settings.json'
+        live = json.loads(settings.read_text())
+        live['permissions']['allow'] = ['Bash(ls:*)']
+        live['enabledPlugins']['own@local'] = True
+        own_hook = [{'hooks': [{'type': 'command', 'command': 'own.sh'}]}]
+        live['hooks'].update(Stop=[{'hooks': [{'type': 'command', 'command': 'session-handoff/relay-gate.py'}]}],
+                             PreCompact=own_hook)
+        settings.write_text(json.dumps(live))
+        for name in ('skills/own/SKILL.md', 'skills/session-handoff/SKILL.md', 'projects/p/memory/note.md'):
+            (claude / name).parent.mkdir(parents=True)
+            (claude / name).write_text(name)
+
+        self.profile({'claudeSettings': local})
+        self.assertIn('reset-claude.py', self.status())
+        self.assertIn('back to its defaults', self.apply())
+        self.assertEqual({str(p.relative_to(claude)) for p in claude.rglob('*') if p.is_file()},
+                         {'settings.json', 'skills/own/SKILL.md', 'projects/p/memory/note.md'})
+        self.assertEqual(json.loads(settings.read_text()),
+                         {'permissions': {'allow': ['Bash(ls:*)']}, 'enabledPlugins': {'own@local': True},
+                          'hooks': {'PreCompact': own_hook}})
+        backup, = (self.home / '.local/state/dotfiles/claude-reset').iterdir()
+        self.assertEqual(backup.stat().st_mode & 0o077, 0)
+        self.assertEqual(json.loads((backup / 'settings.json').read_text()), live)
+        for name, content in installed.items():
+            if name != 'settings.json':
+                self.assertEqual((backup / name).read_bytes(), content, name)
+        self.assertTrue((backup / 'skills/session-handoff/SKILL.md').is_file())
+        # Done for good: a CLAUDE.md written afterwards is the owner's and survives every later apply.
+        (claude / 'CLAUDE.md').write_text('new')
+        self.assertEqual(self.status(), '')
+        self.apply()
+        self.assertEqual((claude / 'CLAUDE.md').read_text(), 'new')
+
+    def test_claude_reset_changes_nothing_when_live_settings_are_invalid(self):
+        self.profile({'manageClaude': True})
+        self.apply()
+        claude = self.home / '.claude'
+        (claude / 'settings.json').write_text('{broken')
+        before = {p: p.read_bytes() for p in claude.rglob('*') if p.is_file()}
+        self.profile({})
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.apply()
+        self.assertEqual({p: p.read_bytes() for p in claude.rglob('*') if p.is_file()}, before)
+        self.assertFalse((self.home / '.local/state/dotfiles').exists())
 
     def test_herdr_settings_are_shared_despite_legacy_host_overrides(self):
         shared = self.render('.config/herdr/config.toml')
@@ -161,6 +247,7 @@ class RenderTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
 
     def test_invalid_live_settings_refuses_render(self):
+        self.profile({'manageClaude': True})
         target = self.home / '.claude/settings.json'
         target.parent.mkdir()
         target.write_text('{broken')

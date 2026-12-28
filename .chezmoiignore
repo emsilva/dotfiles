@@ -1,3 +1,10 @@
+{{- /* ~/.claude stays at Claude Code's defaults unless machine.json sets "manageClaude": true.
+       Read directly, not through machine.json.tmpl, because the ignore file is also rendered
+       from fixture sources without templates. */ -}}
+{{- $profile := joinPath .chezmoi.destDir ".config/chezmoi/machine.json" -}}
+{{- $machine := dict -}}
+{{- if stat $profile -}}{{- $machine = include $profile | mustFromJson -}}{{- end -}}
+{{- $manageClaude := get $machine "manageClaude" | default false -}}
 # Files chezmoi must never manage.
 
 # Repo documentation — lives in the repo root, never applied to $HOME.
@@ -57,6 +64,7 @@ LICENSE
 # below). Third-party skills (vendored copies, plugin symlinks like herdr)
 # stay unmanaged so no blanket `chezmoi add`/`re-add` can pull them back in.
 .claude/skills/**
+{{ if $manageClaude -}}
 !.claude/skills
 !.claude/skills/doorbell
 !.claude/skills/doorbell/**
@@ -69,6 +77,11 @@ LICENSE
 !.claude/skills/ux-writing/**
 !.claude/skills/codespace-ready
 !.claude/skills/codespace-ready/**
+{{ else -}}
+# Not managed here. A "!" pattern always wins, so the allow-list above must not be rendered.
+.claude
+.claude/**
+{{ end -}}
 # Retired: machine-specific lint script (leaked private identifiers) — never re-add.
 .claude/harness-lint.sh
 # Runtime log written by the local (unmanaged) cswap LaunchAgent.
@@ -119,10 +132,12 @@ tmp
 
 # Retired 2026-12-07: the session handoff workflow. These paths stay un-ignored so that
 # .chezmoiremove can delete the copies an earlier apply installed.
+{{ if $manageClaude -}}
 !.claude/commands
 !.claude/commands/**
 !.claude/skills/session-handoff
 !.claude/skills/session-handoff/**
+{{ end -}}
 
 # Lazy rewrites this from the host's installed plugins, including on startup.
 .config/nvim/lazy-lock.json

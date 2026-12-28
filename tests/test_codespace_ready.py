@@ -646,6 +646,9 @@ class PackagingTests(unittest.TestCase):
             home = Path(tmp).resolve()
             config = home / 'chezmoi.toml'
             config.write_text('[data]\ngitName = "Fixture"\ngitEmail = "fixture@example.invalid"\n')
+            profile = home / '.config/chezmoi/machine.json'
+            profile.parent.mkdir(parents=True)
+            profile.write_text('{"manageClaude": true}')
             managed = subprocess.check_output(
                 ['chezmoi', '--source', str(SOURCE), '--destination', str(home), '--config', str(config),
                  '--persistent-state', str(home / 'state.boltdb'), 'managed'], text=True).splitlines()
