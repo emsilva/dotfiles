@@ -15,7 +15,7 @@ and dev containers.
 - **eza** — theme
 - **git** — identity supplied per machine via chezmoi data (see below), never hardcoded
 - **Codex** — curated `~/.codex` config: doctrine file and ship agents
-- **Claude Code** — left at its defaults; a curated `~/.claude` (doctrine file, authored skills, statusline) is available per machine, see [Claude Code](#claude-code)
+- **Claude Code** — left at its defaults, except that commits and PRs carry no AI attribution; a curated `~/.claude` (doctrine file, authored skills, statusline) is available per machine, see [Claude Code](#claude-code)
 - **paru / yay** — AUR helper config (Arch)
 
 ## Apply
@@ -94,7 +94,9 @@ data remain supported when the profile does not supply identity.
 
 ### Claude Code
 
-`~/.claude` stays at Claude Code's defaults: chezmoi manages nothing in it, and
+`~/.claude` stays at Claude Code's defaults, with one exception: every machine gets
+the two `settings.json` keys in `.chezmoitemplates/claude-attribution.json`, which keep
+AI attribution out of commits and pull requests. chezmoi manages nothing else in it, and
 `claudeSettings` has no effect. To install the curated setup on one machine, set
 `"manageClaude": true` at the top level of its `machine.json` and apply.
 
@@ -107,7 +109,8 @@ hooks and settings added by hand stay.
 
 ### Claude Code settings ownership
 
-This section applies only to machines with `"manageClaude": true`.
+Except for the attribution keys, this section applies only to machines with
+`"manageClaude": true`.
 
 Claude Code rewrites `~/.claude/settings.json` itself (`/model`, `/plugin`,
 permission answers), so the file is co-owned. `private_dot_claude/modify_private_settings.json`
@@ -117,7 +120,8 @@ has drifted it returns the live bytes unchanged, so app writes never show up in
 
 | Class | Keys |
 |---|---|
-| Enforced on every apply (`.chezmoitemplates/claude-settings.json`) | `attribution`, `includeCoAuthoredBy`, `skipDangerousModePermissionPrompt`, `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, `env.PLAYWRIGHT_MCP_HEADLESS`, `hooks.PreCompact`, `hooks.Stop`, `statusLine`, `teammateMode`, `agentPushNotifEnabled`, `feedbackDrafts`, `skipWorkflowUsageWarning`, and each baseline `enabledPlugins`/`extraKnownMarketplaces` entry |
+| Enforced on every machine (`.chezmoitemplates/claude-attribution.json`) | `attribution`, `includeCoAuthoredBy` |
+| Enforced on every apply (`.chezmoitemplates/claude-settings.json`) | `skipDangerousModePermissionPrompt`, `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, `env.PLAYWRIGHT_MCP_HEADLESS`, `hooks.PreCompact`, `hooks.Stop`, `statusLine`, `teammateMode`, `agentPushNotifEnabled`, `feedbackDrafts`, `skipWorkflowUsageWarning`, and each baseline `enabledPlugins`/`extraKnownMarketplaces` entry |
 | Enforced per machine (`machine.json` `claudeSettings`) | machine choices such as `permissions.defaultMode`, `worktree.baseRef`, machine-only plugins |
 | Seeded once, then the app's (`$seedOnly`) | `model`, `effortLevel`, `modelSettings`, `advisorModel`, `theme`, `tui` |
 | App-owned, never in the repository | everything else: `permissions.allow`/`deny`, `outputStyle`, plugins added with `/plugin`, future keys |

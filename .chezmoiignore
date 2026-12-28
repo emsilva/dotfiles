@@ -1,4 +1,5 @@
-{{- /* ~/.claude stays at Claude Code's defaults unless machine.json sets "manageClaude": true.
+{{- /* ~/.claude stays at Claude Code's defaults unless machine.json sets "manageClaude": true,
+       except that settings.json always turns commit and PR attribution off.
        Read directly, not through machine.json.tmpl, because the ignore file is also rendered
        from fixture sources without templates. */ -}}
 {{- $profile := joinPath .chezmoi.destDir ".config/chezmoi/machine.json" -}}
@@ -78,9 +79,11 @@ LICENSE
 !.claude/skills/codespace-ready
 !.claude/skills/codespace-ready/**
 {{ else -}}
-# Not managed here. A "!" pattern always wins, so the allow-list above must not be rendered.
-.claude
+# Not managed here, except settings.json, which only turns attribution off.
+# A "!" pattern always wins, so the allow-list above must not be rendered.
 .claude/**
+!.claude
+!.claude/settings.json
 {{ end -}}
 # Retired: machine-specific lint script (leaked private identifiers) — never re-add.
 .claude/harness-lint.sh

@@ -8,6 +8,7 @@ import tomllib
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[1]
+NO_ATTRIBUTION = {'attribution': {'commit': '', 'pr': ''}, 'includeCoAuthoredBy': False}
 
 class RenderTests(unittest.TestCase):
     def setUp(self):
@@ -94,16 +95,16 @@ class RenderTests(unittest.TestCase):
     def status(self):
         return subprocess.check_output(self.command + ['status'], text=True)
 
-    def test_claude_is_managed_only_on_machines_that_ask_for_it(self):
+    def test_claude_setup_is_installed_only_on_machines_that_ask_for_it(self):
         paths = ['.claude/CLAUDE.md', '.claude/settings.json', '.claude/skills/todo/SKILL.md']
         self.profile({'manageClaude': True})
         self.assertLessEqual(set(paths), set(self.managed()))
         for profile in ({}, {'manageClaude': False}, {'claudeSettings': {'effortLevel': 'medium'}}):
             with self.subTest(profile=profile):
                 self.profile(profile)
-                self.assertEqual([p for p in self.managed() if p.split('/')[0] == '.claude'], [])
+                self.assertEqual([p for p in self.managed() if p.startswith('.claude/')], ['.claude/settings.json'])
                 self.assertLessEqual({'.codex/AGENTS.md', '.zshrc'}, set(self.managed()))
-        # Nothing of ours is installed, so the app's own files, same names included, are never touched.
+        # Nothing else of ours is installed, so the app's own files, same names included, are never touched.
         claude = self.home / '.claude'
         claude.mkdir()
         own = {'settings.json': '{"model": "sonnet", "skipWorkflowUsageWarning": true}',
@@ -111,8 +112,24 @@ class RenderTests(unittest.TestCase):
         for name, text in own.items():
             (claude / name).write_text(text)
         self.apply()
-        self.assertEqual({p.name: p.read_text() for p in claude.iterdir()}, own)
+        files = {p.name: p.read_text() for p in claude.iterdir()}
+        self.assertEqual(json.loads(files.pop('settings.json')), {**json.loads(own.pop('settings.json')), **NO_ATTRIBUTION})
+        self.assertEqual(files, own)
         self.assertEqual(self.status(), '')
+
+    def test_attribution_is_off_on_every_machine_and_nothing_else_is_enforced(self):
+        self.profile({'claudeSettings': {'effortLevel': 'medium'}})
+        self.assertEqual(json.loads(self.render('.claude/settings.json')), NO_ATTRIBUTION)
+        target = self.home / '.claude/settings.json'
+        target.parent.mkdir()
+        hooks = {'Stop': [{'hooks': [{'type': 'command', 'command': 'own.sh'}]}]}
+        target.write_text(json.dumps({'model': 'sonnet', 'hooks': hooks, 'includeCoAuthoredBy': True,
+                                      'attribution': {'commit': 'Co-Authored-By: Fixture', 'pr': 'Generated'}}))
+        self.assertEqual(json.loads(self.render('.claude/settings.json')),
+                         {'model': 'sonnet', 'hooks': hooks, **NO_ATTRIBUTION})
+        # Once it is off, whatever the app writes, in any order or layout, is left byte for byte.
+        target.write_text(json.dumps({'theme': 'dark', **NO_ATTRIBUTION, 'hooks': hooks}, indent=3))
+        self.assertEqual(self.render('.claude/settings.json'), target.read_text())
 
     def test_apply_returns_an_earlier_claude_setup_to_defaults_once(self):
         local = {'permissions': {'defaultMode': 'bypassPermissions'},
@@ -142,7 +159,7 @@ class RenderTests(unittest.TestCase):
                          {'settings.json', 'skills/own/SKILL.md', 'projects/p/memory/note.md'})
         self.assertEqual(json.loads(settings.read_text()),
                          {'permissions': {'allow': ['Bash(ls:*)']}, 'enabledPlugins': {'own@local': True},
-                          'hooks': {'PreCompact': own_hook}})
+                          'hooks': {'PreCompact': own_hook}, **NO_ATTRIBUTION})
         backup, = (self.home / '.local/state/dotfiles/claude-reset').iterdir()
         self.assertEqual(backup.stat().st_mode & 0o077, 0)
         self.assertEqual(json.loads((backup / 'settings.json').read_text()), live)
