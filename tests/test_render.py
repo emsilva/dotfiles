@@ -173,6 +173,23 @@ class RenderTests(unittest.TestCase):
         self.apply()
         self.assertEqual((claude / 'CLAUDE.md').read_text(), 'new')
 
+    def test_codex_keeps_only_the_attribution_rule_and_loses_the_retired_agents(self):
+        codex = self.home / '.codex'
+        (codex / 'agents').mkdir(parents=True)
+        (codex / 'AGENTS.md').write_text('an earlier doctrine file')
+        for name in ('ship_explorer', 'ship_reviewer', 'ship_worker', 'own'):
+            (codex / 'agents' / f'{name}.toml').write_text(name)
+        own = {'config.toml': 'model = "own"', 'auth.json': '{}'}
+        for name, text in own.items():
+            (codex / name).write_text(text)
+        self.apply()
+        self.assertEqual([p.name for p in (codex / 'agents').iterdir()], ['own.toml'])
+        self.assertEqual({name: (codex / name).read_text() for name in own}, own)
+        text = (codex / 'AGENTS.md').read_text()
+        self.assertEqual([line for line in text.splitlines() if line.startswith('## ')], ['## Commits: no AI attribution'])
+        self.assertEqual([p for p in self.managed() if p.startswith('.codex/')], ['.codex/AGENTS.md'])
+        self.assertEqual(self.status(), '')
+
     def test_claude_reset_changes_nothing_when_live_settings_are_invalid(self):
         self.profile({'manageClaude': True})
         self.apply()

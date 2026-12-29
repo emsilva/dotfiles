@@ -90,22 +90,18 @@ LICENSE
 # Runtime log written by the local (unmanaged) cswap LaunchAgent.
 .claude/cswap-best.log
 
-# Codex CLI (~/.codex). Same policy as ~/.claude above — track only curated
-# config — but INVERTED to default-deny: ~/.codex interleaves multi-GB SQLite
-# state (logs_2.sqlite is 2+ GB), live secrets (auth.json), session history, and
-# 250+ ephemeral [projects] trust blocks in config.toml right alongside the few
-# curated files. So we ignore the whole tree and allow-list only the portable,
-# authored config: AGENTS.md (the CLAUDE.md analog) and the ship agent
-# definitions. Skills are deliberately NOT tracked — ~/.codex/skills holds the
-# superpowers port plus Codex's shipped system skills, none of it authored here.
-# config.toml is deliberately NOT tracked — it is ~95% per-machine project-trust
-# state plus machine-specific paths (notify, hooks); curate a portable subset by
-# hand if it is ever needed.
+# Codex CLI (~/.codex). Left at its defaults, except AGENTS.md, which only keeps AI
+# attribution out of commits. Default-deny: ~/.codex interleaves multi-GB SQLite state,
+# live secrets (auth.json), session history and per-machine trust blocks in config.toml.
 .codex/**
 !.codex
 !.codex/AGENTS.md
+# Retired 2026-12-28: the ship agents. Un-ignored so that .chezmoiremove can delete the
+# copies an earlier apply installed; agents added by hand stay ignored and untouched.
 !.codex/agents
-!.codex/agents/**
+!.codex/agents/ship_explorer.toml
+!.codex/agents/ship_reviewer.toml
+!.codex/agents/ship_worker.toml
 
 # ── Retired from management (2026-07-11) ─────────────────────────────────────
 # Removed from the repo on purpose; live copies may remain on disk, unmanaged.

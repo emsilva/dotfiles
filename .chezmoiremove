@@ -4,3 +4,7 @@
 .claude/commands/handoff.md
 .claude/commands/pickup.md
 .claude/commands/relay.md
+# Retired 2026-12-28: the Codex ship agents. The skill that used them is gone.
+.codex/agents/ship_explorer.toml
+.codex/agents/ship_reviewer.toml
+.codex/agents/ship_worker.toml

@@ -14,7 +14,7 @@ and dev containers.
 - **kitty** — terminal
 - **eza** — theme
 - **git** — identity supplied per machine via chezmoi data (see below), never hardcoded
-- **Codex** — curated `~/.codex` config: doctrine file and ship agents
+- **Codex** — left at its defaults, except that `~/.codex/AGENTS.md` keeps AI attribution out of commits and PRs
 - **Claude Code** — left at its defaults, except that commits and PRs carry no AI attribution; a curated `~/.claude` (doctrine file, authored skills, statusline) is available per machine, see [Claude Code](#claude-code)
 - **paru / yay** — AUR helper config (Arch)
 
